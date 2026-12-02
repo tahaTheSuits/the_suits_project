@@ -7,6 +7,7 @@ const {
     exportStockInPDF,
     exportCurrentStockExcel,
     exportCurrentStockPDF,
+    exportStockBalancePDF,
     exportOccupancyConsumptionExcel,
     exportOccupancyConsumptionPDF,
 } = require("../controllers/reportExportController");
@@ -16,6 +17,8 @@ router.get("/occupancy-consumption/pdf", exportOccupancyConsumptionPDF);
 
 router.get("/current-stock/excel", exportCurrentStockExcel);
 router.get("/current-stock/pdf", exportCurrentStockPDF);
+
+router.get("/stock-balance/pdf", exportStockBalancePDF);
 
 router.get("/stock-out/excel", exportStockOutExcel);
 router.get("/stock-in/excel", exportStockInExcel);

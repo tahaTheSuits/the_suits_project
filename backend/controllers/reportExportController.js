@@ -1,6 +1,7 @@
 // PDF / Excel exports.
 //   GET /api/export/{stock-in|stock-out}/{pdf|excel}?from=YYYY-MM-DD&to=YYYY-MM-DD
 //   GET /api/export/current-stock/{pdf|excel}?includeArchived=true
+//   GET /api/export/stock-balance/pdf?from=YYYY-MM-DD&to=YYYY-MM-DD
 //
 // Every export: builds the data first, renders the file fully in memory,
 // then sends it with a descriptive filename (never "undefined"). Errors are
@@ -29,6 +30,7 @@ const {
 const { buildOccupancyConsumptionReport, metricText, METRICS } = require("../utils/occupancyReport");
 const { dayTypeText, BREAKDOWN_KEYS } = require("../utils/occupancyMeta");
 const { gbDay } = require("../utils/businessDay");
+const { buildPeriodBalance } = require("../utils/periodBalance");
 
 const HEADER_FILL = "FF5F756D";
 
@@ -520,4 +522,116 @@ exports.exportOccupancyConsumptionExcel = exportHandler("Occupancy consumption E
 
   const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
   sendFile(res, buffer, `occupancy-consumption_${report.slug}.xlsx`);
+});
+
+// ================= STOCK BALANCE FOR THE PERIOD (PDF) =================
+// GET /api/export/stock-balance/pdf?from=YYYY-MM-DD&to=YYYY-MM-DD
+// Same data as GET /api/reports/stock-balance (the on-screen table), printed
+// as a black-and-white table with per-unit totals.
+
+// Printer-friendly greyscale table style.
+const MONO_TABLE = {
+  headerFill: "#1a1a1a",
+  headerColor: "#ffffff",
+  stripeFill: "#f2f2f2",
+  borderColor: "#c4c4c4",
+};
+
+const balanceCheckText = (row) => {
+  const r = row.reconciliation;
+  if (r && !r.balanced) {
+    return r.current === null
+      ? "Discrepancy: no stored stock value"
+      : `Discrepancy ${signedQty(r.difference)} (stored ${r.current})`;
+  }
+  if (!row.periodVerified) return `Discrepancy: ledger ${row.closingLedger}`;
+  return "Balanced";
+};
+
+const adjustedText = (n) => (n ? signedQty(n) : "–");
+
+const STOCK_BALANCE_COLUMNS = [
+  { header: "Product", width: 3.2, value: (r) => r.product + (r.isActive ? "" : " (archived)") },
+  { header: "Unit", width: 0.9, value: (r) => r.unit },
+  { header: "Opening", width: 1, align: "right", value: (r) => r.opening },
+  { header: "In", width: 0.9, align: "right", value: (r) => r.periodIn },
+  { header: "Out", width: 0.9, align: "right", value: (r) => r.periodOut },
+  { header: "Adjustments", width: 1.2, align: "right", value: (r) => adjustedText(r.periodAdjusted) },
+  { header: "Closing", width: 1, align: "right", value: (r) => r.closing },
+  { header: "Check", width: 2.4, value: balanceCheckText },
+];
+
+const BALANCE_TOTAL_COLUMNS = [
+  { header: "Unit", width: 1.2, value: (t) => t.unit },
+  { header: "Products", width: 1, align: "right", value: (t) => t.products },
+  { header: "Opening", width: 1, align: "right", value: (t) => t.opening },
+  { header: "In", width: 1, align: "right", value: (t) => t.periodIn },
+  { header: "Out", width: 1, align: "right", value: (t) => t.periodOut },
+  { header: "Adjustments", width: 1.2, align: "right", value: (t) => adjustedText(t.periodAdjusted) },
+  { header: "Closing", width: 1, align: "right", value: (t) => t.closing },
+];
+
+const round3 = (n) => Math.round(n * 1000) / 1000;
+
+// Quantities of different units are never added together.
+function balanceTotalsByUnit(rows) {
+  const byUnit = new Map();
+  rows.forEach((r) => {
+    const t = byUnit.get(r.unit) || { unit: r.unit, products: 0, opening: 0, periodIn: 0, periodOut: 0, periodAdjusted: 0, closing: 0 };
+    t.products += 1;
+    ["opening", "periodIn", "periodOut", "periodAdjusted", "closing"].forEach((k) => {
+      t[k] = round3(t[k] + r[k]);
+    });
+    byUnit.set(r.unit, t);
+  });
+  return [...byUnit.values()].sort((a, b) => a.unit.localeCompare(b.unit));
+}
+
+const periodBoundText = (value, fallback) => {
+  const v = typeof value === "string" ? value.trim() : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? gbDay(v) : fallback;
+};
+
+function stockBalanceLines(report, query) {
+  const { summary } = report;
+  const hasFrom = Boolean(query.from), hasTo = Boolean(query.to);
+  const period = !hasFrom && !hasTo
+    ? "Period: All dates"
+    : `From: ${periodBoundText(query.from, "start of records")}   ·   To: ${periodBoundText(query.to, `today (${formatDate(new Date())})`)}`;
+  const archived = report.rows.filter((r) => !r.isActive).length;
+  return [
+    period,
+    `${summary.products} product${summary.products === 1 ? "" : "s"} · ${summary.balanced} balanced` +
+      (summary.mismatched ? ` · ${summary.mismatched} with a discrepancy` : " · no discrepancies") +
+      (archived ? ` · ${archived} archived` : ""),
+    report.comparesStoredStock
+      ? "Opening + In - Out + Adjustments = Closing; closing checked against the ledger and the stored stock"
+      : "Opening + In - Out + Adjustments = Closing; period ends before today, checked against the ledger only",
+    `Generated ${formatDateTime(new Date())}`,
+  ];
+}
+
+exports.exportStockBalancePDF = exportHandler("Stock balance PDF export", async (req, res) => {
+  const report = await buildPeriodBalance(req.query);
+  const doc = new PDFDocument({ margin: 40, size: "A4", layout: "landscape", bufferPages: true });
+  const buffer = await pdfToBuffer(doc, () => {
+    drawReportHeader(doc, { title: "Stock Balance Report", lines: stockBalanceLines(report, req.query) });
+    if (report.rows.length === 0) {
+      doc.font("Helvetica").fontSize(11).text("No stock and no movements in this period.", { align: "center" });
+    } else {
+      drawTable(doc, {
+        columns: STOCK_BALANCE_COLUMNS,
+        rows: report.rows,
+        style: { ...MONO_TABLE, boldRow: (r) => !r.balanced },
+      });
+      doc.moveDown(0.6);
+      // Keep the totals heading with its table.
+      if (doc.y + 60 > doc.page.height - doc.page.margins.bottom) doc.addPage();
+      doc.font("Helvetica-Bold").fontSize(11).fillColor("#000000").text("Totals by unit", doc.page.margins.left, doc.y);
+      doc.moveDown(0.3);
+      drawTable(doc, { columns: BALANCE_TOTAL_COLUMNS, rows: balanceTotalsByUnit(report.rows), style: MONO_TABLE });
+    }
+    addPageFooters(doc, `Stock Balance Report · ${report.label}`);
+  });
+  sendFile(res, buffer, `stock-balance-report_${report.slug}.pdf`);
 });

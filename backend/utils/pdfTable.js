@@ -23,7 +23,14 @@ function drawReportHeader(doc, { title, lines = [] }) {
   doc.fillColor(TEXT).moveDown(1);
 }
 
-function drawTable(doc, { columns, rows, fontSize = 9 }) {
+// Optional style overrides (defaults keep the existing exports unchanged):
+//   headerFill, headerColor, stripeFill, borderColor, and boldRow(row) to
+//   print a row in bold (e.g. discrepancies in a black-and-white report).
+function drawTable(doc, { columns, rows, fontSize = 9, style = {} }) {
+  const headerFill = style.headerFill || HEADER_FILL;
+  const headerColor = style.headerColor || "#ffffff";
+  const stripeFill = style.stripeFill || STRIPE_FILL;
+  const borderColor = style.borderColor || BORDER;
   const left = doc.page.margins.left;
   const usable = doc.page.width - doc.page.margins.left - doc.page.margins.right;
   const totalWeight = columns.reduce((sum, c) => sum + (c.width || 1), 0);
@@ -51,12 +58,12 @@ function drawTable(doc, { columns, rows, fontSize = 9 }) {
       });
       x += widths[i];
     });
-    doc.moveTo(left, y + height).lineTo(left + usable, y + height).strokeColor(BORDER).lineWidth(0.5).stroke();
+    doc.moveTo(left, y + height).lineTo(left + usable, y + height).strokeColor(borderColor).lineWidth(0.5).stroke();
     return height;
   };
 
   const headerCells = columns.map((c) => c.header);
-  const drawHeader = (y) => drawRow(headerCells, y, { font: "Helvetica-Bold", fill: HEADER_FILL, color: "#ffffff" });
+  const drawHeader = (y) => drawRow(headerCells, y, { font: "Helvetica-Bold", fill: headerFill, color: headerColor });
 
   let y = doc.y;
   if (y + rowHeight(headerCells, "Helvetica-Bold") * 2 > bottom()) {
@@ -68,14 +75,15 @@ function drawTable(doc, { columns, rows, fontSize = 9 }) {
   rows.forEach((row, index) => {
     const cells = columns.map((c) => cellText(typeof c.value === "function" ? c.value(row) : row[c.key]));
     const cellColors = columns.map((c) => (c.muted ? MUTED : null));
-    if (y + rowHeight(cells, "Helvetica") > bottom()) {
+    const font = style.boldRow?.(row) ? "Helvetica-Bold" : "Helvetica";
+    if (y + rowHeight(cells, font) > bottom()) {
       doc.addPage();
       y = doc.page.margins.top;
       y += drawHeader(y);
     }
     y += drawRow(cells, y, {
-      font: "Helvetica",
-      fill: index % 2 === 1 ? STRIPE_FILL : null,
+      font,
+      fill: index % 2 === 1 ? stripeFill : null,
       color: TEXT,
       cellColors,
     });

@@ -4,7 +4,8 @@
 // reaches today, the closing balance is also compared with the stored stock
 // (✓ Balanced / ⚠ Mismatch, with the reconciliation breakdown on click).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, getErrorMessage } from "../api.js";
+import { api, downloadFile, getErrorMessage, rangeSlug } from "../api.js";
+import { useToast } from "../toast.js";
 import LedgerCheck from "./LedgerCheck.jsx";
 import PeriodLockControl from "./PeriodLockControl.jsx";
 
@@ -14,6 +15,8 @@ export default function PeriodBalance({ fromDate, toDate, rangeInvalid, periodLa
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const notify = useToast();
   const loadSeqRef = useRef(0);
   const lastParamsRef = useRef(null); // params of the balance on screen
 
@@ -47,6 +50,25 @@ export default function PeriodBalance({ fromDate, toDate, rangeInvalid, periodLa
     return () => clearTimeout(timer);
   }, [refreshKey, fetchBalance]);
 
+  // Printable PDF of the balance for the dates currently selected above
+  // (GET /api/export/stock-balance/pdf, same data as this table).
+  const exportPdf = async () => {
+    if (rangeInvalid) return setError("The From date must be on or before the To date.");
+    setExporting(true);
+    try {
+      await downloadFile("/api/export/stock-balance/pdf", `stock-balance-report_${rangeSlug(fromDate, toDate)}.pdf`, {
+        from: fromDate || undefined,
+        to: toDate || undefined,
+      });
+      notify(`Stock balance PDF downloaded (${periodLabel}).`, "success");
+    } catch (err) {
+      console.error(err);
+      notify(getErrorMessage(err, "Stock balance PDF export failed"), "error");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   // onChanged reloads the inventory, which bumps refreshKey and refetches.
   const afterReconcile = async () => {
     await onChanged?.();
@@ -60,6 +82,9 @@ export default function PeriodBalance({ fromDate, toDate, rangeInvalid, periodLa
           <PeriodLockControl />
           <button onClick={load} disabled={loading || rangeInvalid}>
             {loading ? "Checking..." : data ? "Refresh" : "Check balance"}
+          </button>
+          <button onClick={exportPdf} disabled={exporting || rangeInvalid} title={`Download a printable PDF of the stock balance for ${periodLabel}`}>
+            {exporting ? "Exporting..." : "Export PDF"}
           </button>
         </div>
       </div>
