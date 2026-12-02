@@ -272,6 +272,8 @@ exports.getProductMovements = async (req, res) => {
         date: m.date,
         source: m.source,
         note: m.note,
+        specialAllowance: Boolean(m.specialAllowance),
+        allowanceApartment: m.allowanceApartment || "",
         productId: m.product,
         updatedAt: m.updatedAt,
         editedAt: m.editedAt || null,

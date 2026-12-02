@@ -2,6 +2,7 @@
 //
 // PATCH /api/movements/:type/:id
 //   body: { quantity?, date?, productId?, note?, source? (stock in only),
+//           specialAllowance?, allowanceApartment? (stock out only),
 //           reason (required), expectedUpdatedAt? }
 //
 // The record itself is updated (no delete + re-enter, so no duplicate
@@ -27,6 +28,7 @@ const REASON_MIN = 3;
 const REASON_MAX = 500;
 const NOTE_MAX = 500;
 const SOURCE_MAX = 100;
+const APARTMENT_MAX = 32;
 const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
 class MovementEditError extends Error {
@@ -139,6 +141,28 @@ async function editMovement(movementType, id, body = {}) {
     }
   }
 
+  if (movementType === "out") {
+    if (has(body, "specialAllowance")) {
+      const flag = body.specialAllowance === true || body.specialAllowance === "true";
+      if (flag !== Boolean(movement.specialAllowance)) {
+        fieldChanges.specialAllowance = { from: Boolean(movement.specialAllowance), to: flag };
+        set.specialAllowance = flag;
+      }
+    }
+    const allowanceOn = has(set, "specialAllowance") ? set.specialAllowance : Boolean(movement.specialAllowance);
+    if (has(body, "allowanceApartment") || (has(set, "specialAllowance") && !allowanceOn)) {
+      const apartment = allowanceOn ? readText(body.allowanceApartment, "Apartment", APARTMENT_MAX) : "";
+      if (apartment !== (movement.allowanceApartment || "")) {
+        fieldChanges.allowanceApartment = { from: movement.allowanceApartment || "", to: apartment };
+        set.allowanceApartment = apartment;
+      }
+    }
+    const finalNote = has(set, "note") ? set.note : movement.note || "";
+    if (allowanceOn && finalNote.length < 3) {
+      fail(400, "A special allowance needs a reason in the note (e.g. \"per manager request\").");
+    }
+  }
+
   if (newQty === undefined && Object.keys(fieldChanges).length === 0) fail(400, "Nothing changed.");
 
   // Period lock: neither the entry's current date nor its new date may be
@@ -180,6 +204,9 @@ async function editMovement(movementType, id, body = {}) {
             product: movement.product,
             note: movement.note,
             ...(movementType === "in" ? { source: movement.source } : {}),
+            ...(movementType === "out"
+              ? { specialAllowance: Boolean(movement.specialAllowance), allowanceApartment: movement.allowanceApartment || "" }
+              : {}),
             editedAt: movement.editedAt ?? null,
           },
           $inc: { editCount: -1 },

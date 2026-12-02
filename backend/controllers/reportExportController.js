@@ -278,12 +278,15 @@ const ruleText = (row) => {
   if (!r) return "";
   if (r.basis === "none") return "alerts off";
   const limit = r.normalMaxThreshold !== null ? `, max ${r.normalMaxThreshold}` : "";
-  return `alerts ${r.basisLabel}${limit}${r.inferred ? " (auto)" : ""}`;
+  const cadence = r.cadence && r.cadence !== "daily" ? `, ${r.cadence}` : "";
+  return `alerts ${r.basisLabel}${cadence}${limit}${r.inferred ? " (auto)" : ""}`;
 };
 
 const productNotes = (row) =>
   [
     ruleText(row),
+    row.activeUsage?.text || "",
+    row.allowances?.count ? `includes ${row.allowances.text}` : "",
     row.archived ? "archived product" : "",
     row.outWithoutOccupancy > 0 ? `${row.outWithoutOccupancy} ${row.unit} on days without occupancy data` : "",
     row.unitConflicts ? `${row.unitConflicts} movement(s) recorded in another unit` : "",
@@ -316,9 +319,12 @@ const occupancyLines = (report) => {
     ...(s.anomalyDays
       ? [`Consumption alerts on ${s.anomalyDays} day(s): per product basis (housekeeping / laundry / water room, or daily total); above the product's normal maximum, or over ${s.anomalyFactor}× its period average with more than ${s.anomalyMinQuantity} units, or used on a day without that service`]
       : []),
+    ...(s.windowAlerts ? [`Weekly / monthly products: ${s.windowAlerts} window alert(s) (see Consumption alerts)`] : []),
+    ...(s.specialAllowances ? [`${s.specialAllowances} approved special allowance(s) in the period; alerts they explain are marked`] : []),
     ...(s.daysNoScheduledCleaning || s.daysHoliday || s.daysSunday
       ? [`Sundays: ${s.daysSunday || 0} · holidays: ${s.daysHoliday || 0} · days without scheduled cleaning: ${s.daysNoScheduledCleaning || 0}`]
       : []),
+    "Rates use the real active service rooms of each day (housekeeping / laundry / water), never the number of apartments",
     "Averages use only days that have the relevant data; quantities are in each product's own unit (corrections applied)",
     `Generated ${formatDateTime(report.generatedAt)}`,
   ];
@@ -363,6 +369,33 @@ const DAY_COLUMNS = [
   { header: "Stock out", width: 1.9, value: (d) => unitTotals(d.stockOutByUnit) },
 ];
 
+const ALERT_TYPE_TEXT = {
+  threshold: "Above max",
+  spike: "Spike",
+  rooms_dropped: "Rooms dropped",
+  zero_service: "No service",
+  non_service_day: "Non-service day",
+};
+
+// Day alerts (daily products) + window alerts (weekly / monthly products).
+function alertRows(report) {
+  const rows = [];
+  report.days.forEach((d) =>
+    (d.anomaly?.reasons || []).forEach((r) => rows.push({ when: gbDay(d.date), sort: d.date, cadence: "daily", ...r })),
+  );
+  (report.windowAlerts || []).forEach((w) =>
+    w.reasons.forEach((r) => rows.push({ when: w.window.label, sort: w.window.from, ...r, cadence: w.cadence })),
+  );
+  return rows.sort((a, b) => a.sort.localeCompare(b.sort) || a.product.localeCompare(b.product, "en", { sensitivity: "base" }));
+}
+
+const ALERT_COLUMNS = [
+  { header: "Day / window", width: 1.9, value: (r) => r.when },
+  { header: "Product", width: 2, value: (r) => r.product },
+  { header: "Alert", width: 1.4, value: (r) => `${ALERT_TYPE_TEXT[r.type] || r.type}${r.explainedByAllowance ? " (explained by allowance)" : ""}` },
+  { header: "Detail", width: 7, value: (r) => r.message },
+];
+
 const TREND_TEXT = { down: "Lower", same: "Unchanged", up: "Higher", high: "Significantly higher", new: "New this period" };
 const TREND_COLUMNS = [
   { header: "Product", width: 3, value: (r) => r.product + (r.archived ? " (archived)" : "") },
@@ -396,6 +429,14 @@ exports.exportOccupancyConsumptionPDF = exportHandler("Occupancy consumption PDF
       doc.moveDown();
     } else {
       drawTable(doc, { columns: CONSUMPTION_COLUMNS, rows: report.products, fontSize: 8.5 });
+    }
+
+    const alerts = alertRows(report);
+    if (alerts.length) {
+      doc.moveDown(0.5);
+      doc.font("Helvetica-Bold").fontSize(12).fillColor("#1f2926").text("Consumption alerts", doc.page.margins.left);
+      doc.moveDown(0.3);
+      drawTable(doc, { columns: ALERT_COLUMNS, rows: alerts, fontSize: 8.5 });
     }
 
     doc.moveDown(0.5);
@@ -451,8 +492,8 @@ exports.exportOccupancyConsumptionExcel = exportHandler("Occupancy consumption E
   const metricHeaders = METRICS.flatMap((m) => [`Per ${m.label.replace(/^per /, "")}`, `Days with data (${m.label})`]);
   const header = addStyledHeader(
     sheet,
-    ["Product", "Unit", "Total out", "Movements", ...metricHeaders, "Out on days without occupancy", "Unit conflicts", "Archived", "Notes", "Alert basis", "Normal max", "Period average (alert basis)", "Previous Period Out", "Change (%)"],
-    [30, 9, 11, 11, ...METRICS.flatMap(() => [24, 14]), 18, 12, 10, 40, 26, 12, 16, 18, 12],
+    ["Product", "Unit", "Total out", "Movements", ...metricHeaders, "Out on days without occupancy", "Unit conflicts", "Archived", "Notes", "Alert basis", "Normal max", "Period average (alert basis)", "Previous Period Out", "Change (%)", "Cadence", "Active-room usage", "Special allowances"],
+    [30, 9, 11, 11, ...METRICS.flatMap(() => [24, 14]), 18, 12, 10, 40, 26, 12, 16, 18, 12, 10, 60, 50],
   );
   report.products.forEach((r) => {
     sheet.addRow([
@@ -474,6 +515,9 @@ exports.exportOccupancyConsumptionExcel = exportHandler("Occupancy consumption E
       r.previousOut,
       // Number (e.g. -20) when there is a baseline, "New" when there was none.
       r.change.pct === null ? r.change.label : r.change.pct,
+      r.alertRule.cadenceLabel || "Daily",
+      r.activeUsage?.text || "",
+      r.allowances?.text || "",
     ]);
   });
   if (report.products.length === 0) sheet.addRow(["No stock out in this period."]);
@@ -520,6 +564,30 @@ exports.exportOccupancyConsumptionExcel = exportHandler("Occupancy consumption E
   });
   days.views = [{ state: "frozen", ySplit: dayHeader.number }];
 
+  // Sheet 3: every consumption alert with its context.
+  const alertSheet = workbook.addWorksheet("Alerts");
+  const alertHeader = addStyledHeader(
+    alertSheet,
+    ["Day / window", "Cadence", "Product", "Unit", "Alert", "Quantity", "Active rooms / room-days", "Usage", "Explained by allowance", "Allowances", "Detail"],
+    [24, 10, 28, 8, 16, 10, 14, 50, 12, 50, 90],
+  );
+  alertRows(report).forEach((r) => {
+    alertSheet.addRow([
+      r.when,
+      r.cadence,
+      r.product,
+      r.unit,
+      ALERT_TYPE_TEXT[r.type] || r.type,
+      r.quantity,
+      r.count ?? r.roomDays ?? null,
+      r.usageText || "",
+      r.explainedByAllowance ? "Yes" : r.allowances?.length ? "No" : "",
+      (r.allowances || []).map((a) => `${a.apartment ? `Apt ${a.apartment}: ` : ""}${a.quantity} ${r.unit}${a.note ? ` – ${a.note}` : ""}`).join("; "),
+      r.message,
+    ]);
+  });
+  alertSheet.views = [{ state: "frozen", ySplit: alertHeader.number }];
+
   const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
   sendFile(res, buffer, `occupancy-consumption_${report.slug}.xlsx`);
 });
@@ -560,6 +628,9 @@ const STOCK_BALANCE_COLUMNS = [
   { header: "Closing", width: 1, align: "right", value: (r) => r.closing },
   { header: "Check", width: 2.4, value: balanceCheckText },
 ];
+
+// Shown only when at least one product has allowances / adjustment reasons.
+const STOCK_BALANCE_NOTES_COLUMN = { header: "Notes", width: 3.4, value: (r) => r.notesText || "" };
 
 const BALANCE_TOTAL_COLUMNS = [
   { header: "Unit", width: 1.2, value: (t) => t.unit },
@@ -603,7 +674,8 @@ function stockBalanceLines(report, query) {
     period,
     `${summary.products} product${summary.products === 1 ? "" : "s"} · ${summary.balanced} balanced` +
       (summary.mismatched ? ` · ${summary.mismatched} with a discrepancy` : " · no discrepancies") +
-      (archived ? ` · ${archived} archived` : ""),
+      (archived ? ` · ${archived} archived` : "") +
+      (summary.specialAllowances ? ` · ${summary.specialAllowances} special allowance${summary.specialAllowances === 1 ? "" : "s"} (see Notes)` : ""),
     report.comparesStoredStock
       ? "Opening + In - Out + Adjustments = Closing; closing checked against the ledger and the stored stock"
       : "Opening + In - Out + Adjustments = Closing; period ends before today, checked against the ledger only",
@@ -619,9 +691,11 @@ exports.exportStockBalancePDF = exportHandler("Stock balance PDF export", async 
     if (report.rows.length === 0) {
       doc.font("Helvetica").fontSize(11).text("No stock and no movements in this period.", { align: "center" });
     } else {
+      const hasNotes = report.rows.some((r) => r.notesText);
       drawTable(doc, {
-        columns: STOCK_BALANCE_COLUMNS,
+        columns: hasNotes ? [...STOCK_BALANCE_COLUMNS, STOCK_BALANCE_NOTES_COLUMN] : STOCK_BALANCE_COLUMNS,
         rows: report.rows,
+        fontSize: hasNotes ? 8 : 9,
         style: { ...MONO_TABLE, boldRow: (r) => !r.balanced },
       });
       doc.moveDown(0.6);

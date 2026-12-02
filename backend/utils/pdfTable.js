@@ -12,14 +12,29 @@ const TEXT = "#1f2926";
 const MUTED = "#596460";
 const PADDING = 4;
 
+// The built-in PDF fonts (WinAnsi) cannot draw some symbols: they would
+// print as garbage, so they are replaced with plain equivalents.
+const PDF_REPLACEMENTS = [
+  [/→/g, "->"],
+  [/←/g, "<-"],
+  [/≤/g, "<="],
+  [/≥/g, ">="],
+  [/−/g, "-"],
+  [/✓/g, "OK"],
+  [/⚠️?/g, "!"],
+  [/▲/g, "+"],
+  [/▼/g, "-"],
+];
+const pdfSafe = (text) => PDF_REPLACEMENTS.reduce((t, [re, to]) => t.replace(re, to), String(text));
+
 const cellText = (value) =>
-  value === undefined || value === null || value === "" ? "" : String(value).replace(/\s+/g, " ").trim();
+  value === undefined || value === null || value === "" ? "" : pdfSafe(String(value).replace(/\s+/g, " ").trim());
 
 function drawReportHeader(doc, { title, lines = [] }) {
-  doc.font("Helvetica-Bold").fontSize(18).fillColor(TEXT).text(title, { align: "center" });
+  doc.font("Helvetica-Bold").fontSize(18).fillColor(TEXT).text(pdfSafe(title), { align: "center" });
   doc.moveDown(0.3);
   doc.font("Helvetica").fontSize(10).fillColor(MUTED);
-  lines.filter(Boolean).forEach((line) => doc.text(line, { align: "center" }));
+  lines.filter(Boolean).forEach((line) => doc.text(pdfSafe(line), { align: "center" }));
   doc.fillColor(TEXT).moveDown(1);
 }
 
@@ -105,7 +120,7 @@ function addPageFooters(doc, label) {
       .font("Helvetica")
       .fontSize(8)
       .fillColor(MUTED)
-      .text(`${label} · Page ${i - start + 1} of ${count}`, doc.page.margins.left, doc.page.height - 28, {
+      .text(pdfSafe(`${label} · Page ${i - start + 1} of ${count}`), doc.page.margins.left, doc.page.height - 28, {
         width: doc.page.width - doc.page.margins.left - doc.page.margins.right,
         align: "center",
         lineBreak: false,
@@ -115,4 +130,4 @@ function addPageFooters(doc, label) {
   doc.fillColor(TEXT);
 }
 
-module.exports = { drawReportHeader, drawTable, addPageFooters };
+module.exports = { drawReportHeader, drawTable, addPageFooters, pdfSafe };

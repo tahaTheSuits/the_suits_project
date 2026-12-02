@@ -10,7 +10,7 @@ const { latestCorrectionLookup, EFFECTIVE_QUANTITY, IS_CORRECTED } = require("./
 // Only fields that exist in the schemas. (Floor / Used By were never stored,
 // so they are no longer projected or exported as empty columns.)
 const IN_FIELDS = { source: 1 };
-const OUT_FIELDS = {};
+const OUT_FIELDS = { specialAllowance: 1, allowanceApartment: 1 };
 // product id, note and editedAt let the UI open the Edit dialog for a row.
 const COMMON_FIELDS = { product: 1, note: 1, editedAt: 1 };
 

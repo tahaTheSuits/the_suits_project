@@ -26,6 +26,8 @@ export default function MovementEditModal({ movement, products = [], onClose, on
     date: toLocalInput(movement.date),
     note: movement.note || "",
     source: movement.source || "",
+    specialAllowance: movement.specialAllowance ? "yes" : "",
+    allowanceApartment: movement.allowanceApartment || "",
   };
   const [form, setForm] = useState(initial);
   const [reason, setReason] = useState("");
@@ -52,7 +54,9 @@ export default function MovementEditModal({ movement, products = [], onClose, on
   }
   const productName = (id) => choices.find((p) => String(p._id) === id)?.product || movement.productName;
 
-  const changed = Object.keys(initial).filter((k) => form[k] !== initial[k] && !(k === "source" && !isIn));
+  const changed = Object.keys(initial).filter(
+    (k) => form[k] !== initial[k] && !(k === "source" && !isIn) && !(isIn && (k === "specialAllowance" || k === "allowanceApartment")),
+  );
   const qty = Number(form.quantity);
   const qtyValid = form.quantity !== "" && Number.isFinite(qty) && qty >= 0;
 
@@ -75,6 +79,9 @@ export default function MovementEditModal({ movement, products = [], onClose, on
     if (!qtyValid) return setError("Quantity must be 0 or more (0 voids the entry).");
     if (!form.date) return setError("Choose a date.");
     if (reason.trim().length < 3) return setError("Enter a reason (at least 3 characters) for the audit trail.");
+    if (!isIn && form.specialAllowance && form.note.trim().length < 3) {
+      return setError("A special allowance needs a reason in the note (e.g. per manager request).");
+    }
 
     const body = { reason: reason.trim() };
     if (movement.updatedAt) body.expectedUpdatedAt = movement.updatedAt;
@@ -83,6 +90,10 @@ export default function MovementEditModal({ movement, products = [], onClose, on
     if (changed.includes("productId")) body.productId = form.productId;
     if (changed.includes("note")) body.note = form.note;
     if (changed.includes("source")) body.source = form.source;
+    if (changed.includes("specialAllowance")) body.specialAllowance = Boolean(form.specialAllowance);
+    if (changed.includes("allowanceApartment") || changed.includes("specialAllowance")) {
+      body.allowanceApartment = form.specialAllowance ? form.allowanceApartment.trim() : "";
+    }
 
     savingRef.current = true;
     setBusy(true);
@@ -164,6 +175,25 @@ export default function MovementEditModal({ movement, products = [], onClose, on
             Note
             <input className="input" value={form.note} onChange={set("note")} disabled={busy} maxLength={500} />
           </label>
+          {!isIn && (
+            <>
+              <label className="inline-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.specialAllowance)}
+                  onChange={(e) => setForm({ ...form, specialAllowance: e.target.checked ? "yes" : "" })}
+                  disabled={busy}
+                />
+                Special room allowance (approved exception; the note is its reason)
+              </label>
+              {form.specialAllowance && (
+                <label>
+                  Apartment
+                  <input className="input" value={form.allowanceApartment} onChange={set("allowanceApartment")} disabled={busy} maxLength={32} placeholder="e.g. 12" />
+                </label>
+              )}
+            </>
+          )}
           <label className="occupancy-note">
             Reason for the edit (required)
             <input

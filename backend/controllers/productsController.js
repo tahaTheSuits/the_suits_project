@@ -117,6 +117,7 @@ exports.createProduct = async (req, res) => {
       isActive: true,
       consumptionBasis: rule.consumptionBasis || inferConsumptionBasis(trimmedName),
       normalMaxThreshold: rule.normalMaxThreshold ?? null,
+      ...(rule.consumptionCadence ? { consumptionCadence: rule.consumptionCadence } : {}),
       ...(barcodeResult.value ? { barcode: barcodeResult.value } : {}),
     });
 
@@ -348,7 +349,8 @@ exports.ACTIVE_FILTER = ACTIVE_FILTER;
 
 // PATCH /api/products/:id/consumption-rule
 // body: { consumptionBasis?: housekeeping|laundry|water|fixed|none|null,
-//         normalMaxThreshold?: positive number|null, reason? }
+//         normalMaxThreshold?: positive number|null,
+//         consumptionCadence?: daily|weekly|monthly|null, reason? }
 // null basis returns to the name-based default. Audited as
 // consumption_rule_change.
 exports.updateConsumptionRule = async (req, res) => {
@@ -365,7 +367,7 @@ exports.updateConsumptionRule = async (req, res) => {
       throw err;
     }
     if (!Object.keys(update).length) {
-      return res.status(400).json({ message: "Send consumptionBasis and/or normalMaxThreshold." });
+      return res.status(400).json({ message: "Send consumptionBasis, normalMaxThreshold and/or consumptionCadence." });
     }
     const reason = typeof req.body.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
 
@@ -380,12 +382,22 @@ exports.updateConsumptionRule = async (req, res) => {
       else set.consumptionBasis = update.consumptionBasis;
     }
     if (Object.prototype.hasOwnProperty.call(update, "normalMaxThreshold")) set.normalMaxThreshold = update.normalMaxThreshold;
+    if (Object.prototype.hasOwnProperty.call(update, "consumptionCadence")) {
+      if (update.consumptionCadence === null) unset.consumptionCadence = "";
+      else set.consumptionCadence = update.consumptionCadence;
+    }
 
-    const after = consumptionRuleOf({ ...product, ...set, ...(unset.consumptionBasis !== undefined ? { consumptionBasis: undefined } : {}) });
+    const after = consumptionRuleOf({
+      ...product,
+      ...set,
+      ...(unset.consumptionBasis !== undefined ? { consumptionBasis: undefined } : {}),
+      ...(unset.consumptionCadence !== undefined ? { consumptionCadence: undefined } : {}),
+    });
     if (
       before.basis === after.basis &&
       before.inferred === after.inferred &&
-      before.normalMaxThreshold === after.normalMaxThreshold
+      before.normalMaxThreshold === after.normalMaxThreshold &&
+      before.cadence === after.cadence
     ) {
       return res.status(400).json({ message: "The consumption rule is unchanged." });
     }
@@ -401,11 +413,15 @@ exports.updateConsumptionRule = async (req, res) => {
       });
     } catch (err) {
       // No untraced change: restore the previous values.
+      const restoreSet = { normalMaxThreshold: product.normalMaxThreshold ?? null };
+      const restoreUnset = {};
+      if (product.consumptionBasis) restoreSet.consumptionBasis = product.consumptionBasis;
+      else restoreUnset.consumptionBasis = "";
+      if (product.consumptionCadence) restoreSet.consumptionCadence = product.consumptionCadence;
+      else restoreUnset.consumptionCadence = "";
       await Product.updateOne(
         { _id: product._id },
-        product.consumptionBasis
-          ? { $set: { consumptionBasis: product.consumptionBasis, normalMaxThreshold: product.normalMaxThreshold ?? null } }
-          : { $unset: { consumptionBasis: "" }, $set: { normalMaxThreshold: product.normalMaxThreshold ?? null } },
+        { $set: restoreSet, ...(Object.keys(restoreUnset).length ? { $unset: restoreUnset } : {}) },
       );
       throw err;
     }

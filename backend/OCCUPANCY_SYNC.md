@@ -6,7 +6,9 @@ Two directions are supported, both feeding the same upsert pipeline:
   (sections below).
 * **Pull** — the warehouse fetches records from the dashboard's
   `GET /api/integrations/warehouse/daily` (see *Pull from the dashboard* at the
-  end). This is what the **Sync from Dashboard** button uses.
+  end). This is what the **Sync from Dashboard** button uses. The dashboard
+  needs the route from [`dashboard-integration/`](dashboard-integration/README.md);
+  without it the warehouse falls back to today's Staff Board counts.
 
 The admin dashboard provides one record per **business day** (hotel calendar
 date). The warehouse stores exactly one document per date and combines it with
@@ -216,8 +218,37 @@ Response `200`:
   days are still applied.
 * Days in the range that the dashboard does not return are left unchanged
   (listed in `missingDays`).
-* `401`/`403` → reported as "the dashboard rejected the API key"; any other
-  non-2xx, non-JSON or a body without `days[]` → reported as a dashboard error.
+* `401`/`403` → reported as "the dashboard rejected the API key"; `404` →
+  `dashboard_endpoint_missing` (the route is not deployed; see the fallback
+  below); any other non-2xx, non-JSON or a body without `days[]` → reported
+  as a dashboard error. HTML error pages are summarised to one short line
+  (e.g. `Cannot GET /api/integrations/warehouse/daily`), never passed on.
+* Network errors, timeouts and `502` / `503` / `504` answers (a sleeping or
+  restarting host) are retried `DASHBOARD_RETRIES` times (default 2) with a
+  growing delay before an error is reported.
+
+### Fallback: today's Staff Board
+
+If the dashboard answers `404` for the daily route and today (warehouse
+business day) is inside the requested range, the warehouse reads the
+dashboard's Staff Board instead:
+
+* `GET /api/services/today`: rooms with housekeeping / laundry / water due
+  today. Their counts become `housekeepingCount`, `laundryCount`,
+  `waterCount` (and `servicedApartments` = rooms with any service), with the
+  room numbers in `breakdown`.
+* `GET /api/dashboard/summary` (optional): `totalApartments`, `occupiedApartments`.
+
+Only today is written (response `mode: "staff_board_today"` with a `warning`);
+other days stay as stored. Guest names are never stored. Set
+`DASHBOARD_STAFF_BOARD_FALLBACK=false` to turn this off.
+
+### Failed syncs never write zeros
+
+A failed pull changes nothing. The error response includes
+`retryable`, `dashboardStatus`, `attempts` and
+`fallback: { storedDays, totalDays, lastSuccessAt }`; the UI shows it with a
+Retry button and keeps using the stored days (unknown days show "–", never 0).
 
 ### Warehouse endpoint
 
@@ -253,21 +284,80 @@ Errors (JSON `{ message, code }`):
 | 409 | `sync_in_progress` | Another pull is running |
 | 503 | `dashboard_not_configured` | `DASHBOARD_API_URL` missing or not an http(s) URL |
 | 503 | `dashboard_key_missing` | No API key variable set |
-| 502 | `dashboard_unreachable` | DNS/connection failure |
-| 504 | `dashboard_timeout` | No answer within `DASHBOARD_TIMEOUT_MS` |
+| 502 | `dashboard_unreachable` | DNS/connection failure (after retries) |
+| 504 | `dashboard_timeout` | No answer within `DASHBOARD_TIMEOUT_MS` (after retries) |
+| 502 | `dashboard_upstream_unavailable` | Dashboard host answered 502/503/504 (after retries) |
+| 502 | `dashboard_endpoint_missing` | Dashboard answered 404 for the daily route and the Staff Board fallback did not apply |
 | 502 | `dashboard_auth_failed` | Dashboard answered 401/403 |
 | 502 | `dashboard_error` | Dashboard answered another non-2xx status |
 | 502 | `dashboard_bad_response` | Not JSON or no `days[]` array |
+
+### Sync status
+
+`GET /api/occupancy/dashboard-status` →
+`{ config: { configured, host, dailyPath, keyVariable, retries, timeoutMs,
+staffBoardFallback }, status: { lastAttemptAt, lastSuccessAt, lastSuccess,
+lastError } }`. The full URL and the key are never returned (only the host
+and the name of the variable that holds the key).
 
 ### Environment variables (warehouse API)
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DASHBOARD_API_URL` | for pull | Dashboard base URL, e.g. `https://admin.example.com` (trailing `/` is fine; do not include `/api/integrations/...`) |
+| `DASHBOARD_API_URL` | for pull | Dashboard **API** base URL, e.g. `https://admin-api.example.com` (a trailing `/`, `/api` or the full integration path is removed automatically) |
 | `DASHBOARD_API_KEY` | for pull | Key sent to the dashboard as `X-Api-Key` and `Bearer` |
 | `WAREHOUSE_API_KEY` | fallback | Used if `DASHBOARD_API_KEY` is not set |
 | `OCCUPANCY_SYNC_TOKEN` | push; last fallback for pull | Token the dashboard must send to `POST /api/occupancy/sync`; also used as the pull key if neither variable above is set |
-| `DASHBOARD_TIMEOUT_MS` | no | Pull timeout in ms (default `15000`) |
+| `DASHBOARD_TIMEOUT_MS` | no | Timeout per attempt in ms (default `15000`) |
+| `DASHBOARD_RETRIES` | no | Extra attempts on network errors / timeouts / 502–504 (default `2`, max 5) |
+| `DASHBOARD_RETRY_DELAY_MS` | no | Delay before a retry, multiplied by the attempt number (default `1500`) |
+| `DASHBOARD_DAILY_PATH` | no | Override of `/api/integrations/warehouse/daily` |
+| `DASHBOARD_STAFF_BOARD_FALLBACK` | no | `false` disables the today-only Staff Board fallback |
 | `TZ` | recommended | Hotel time zone, e.g. `Asia/Riyadh` |
 
 Keys are never logged or returned by the API.
+
+
+## Consumption alerts: active rooms, cadence and special allowances
+
+Consumption alerts divide each product's use by the **real active service
+rooms** of the day (`housekeepingCount`, `laundryCount`, `waterCount` from the
+dashboard / Staff Board). The number of apartments in the building (e.g. 30)
+is reported but never used as a denominator. Reports show both the raw counts
+and the rate, e.g. `10 pcs for 5 water apartments · 2.00 per water apartment`.
+
+Per product (`PATCH /api/products/:id/consumption-rule`):
+
+| Field | Values | Meaning |
+|---|---|---|
+| `consumptionBasis` | `housekeeping` · `laundry` · `water` · `fixed` · `none` | What the use is measured against |
+| `consumptionCadence` | `daily` (default) · `weekly` · `monthly` | Daily: each day. Weekly: 7-day windows from the start of the report period (e.g. gloves, 1–2 boxes a week). Monthly: calendar months (monthly / 3-month reports) |
+| `normalMaxThreshold` | positive number or `null` | Fixed: max units per day / week / month. Other bases: max per active room (weekly / monthly: per active room-day) |
+
+Alert types: `threshold`, `spike` (1.5× the period average), `rooms_dropped`
+(active rooms at 70% of their average or fewer while use stays at 85% of
+normal or more, e.g. water rooms 27 → 15 with the same bottles),
+`zero_service`, `non_service_day`. Weekly / monthly products are listed in
+`windowAlerts` of `GET /api/reports/occupancy-consumption`, daily ones under
+each day's `anomaly`.
+
+### Special room allowances
+
+A stock out can be recorded as an approved exception:
+
+```json
+POST /api/stock-out
+{ "productId": "…", "quantity": 6, "note": "per manager request",
+  "specialAllowance": true, "allowanceApartment": "12" }
+```
+
+The note (at least 3 characters) is the reason. Allowances can also be set or
+removed when editing a stock out (`PATCH /api/movements/out/:id`, audited).
+They appear:
+
+* on every consumption alert they are part of (`allowances`,
+  `explainedByAllowance: true` when the alert would not fire without them);
+* per product in the consumption report (`allowances`) and its exports
+  (Excel "Alerts" sheet, PDF "Consumption alerts" table);
+* in the period stock balance (`notes`, `notesText`) and its PDF "Notes"
+  column, together with stock adjustment reasons.

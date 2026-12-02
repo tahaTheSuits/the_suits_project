@@ -14,6 +14,7 @@ const ANOMALY_TITLE = {
   spike: "Above the period average",
   zero_service: "No service that day",
   non_service_day: "No service scheduled",
+  rooms_dropped: "Fewer active rooms, same high use",
 };
 
 // "per housekeeping room: 3.2 pcs (16 ÷ 5 rooms) · limit 2" etc.
@@ -36,6 +37,8 @@ function AnomalyFigures({ r }) {
         {r.basis === "fixed" ? (r.type === "threshold" ? "daily cap" : "per day") : r.basisLabel}
       </span>
       {parts.join(" · ")}
+      {r.usageText && <span className="usage-text">{r.usageText}</span>}
+      {r.explainedByAllowance && <span className="allowance-tag">explained by approved allowance</span>}
     </span>
   );
 }
@@ -241,7 +244,10 @@ export default function DayDetailsModal({ day, onClose, onEdit }) {
               water apartment, or its daily total for fixed items. When a max is set, the day&apos;s rate (fixed: the day&apos;s
               total) is flagged above it; otherwise above 1.5× its average on this period&apos;s regular days (and more than
               2 units). Use on a
-              Sunday, a holiday or a day with 0 of that service is flagged too. Products set to “None” are never flagged.
+              Sunday, a holiday or a day with 0 of that service is flagged too, and so is a day whose active rooms fell
+              to 70% of normal or less while use stayed high. Rates use the day&apos;s real active service rooms. Approved
+              special allowances are listed with the alert; “explained” means the alert would not fire without them.
+              Weekly and monthly products are judged per week / month instead. Products set to “None” are never flagged.
               Check the movements below for a wrong date, a wrong quantity or a double entry.
             </p>
           </section>
@@ -307,7 +313,12 @@ export default function DayDetailsModal({ day, onClose, onEdit }) {
                           )}
                         </td>
                         <td data-label="Unit">{m.unit}</td>
-                        <td data-label="Note">{m.note || "–"}</td>
+                        <td data-label="Note">
+                          {m.specialAllowance && (
+                            <span className="allowance-tag">allowance{m.allowanceApartment ? ` · Apt ${m.allowanceApartment}` : ""}</span>
+                          )}{" "}
+                          {m.note || (m.specialAllowance ? "" : "–")}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

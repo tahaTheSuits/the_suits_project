@@ -19,6 +19,11 @@ const stockOutSchema = new mongoose.Schema(
     },
     unit: unitField,
     note: String,
+    // Approved exception (e.g. "Apt 12: 6 water bottles per manager
+    // request"). The note holds the reason; reports show these so a higher
+    // per-room average has its context.
+    specialAllowance: { type: Boolean, default: false },
+    allowanceApartment: { type: String, trim: true, maxlength: 32, default: "" },
     // Set when the movement is edited in place (PATCH /api/movements/...).
     editedAt: { type: Date, default: null },
     editCount: { type: Number, default: 0 },

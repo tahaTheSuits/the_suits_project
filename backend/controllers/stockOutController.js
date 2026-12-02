@@ -30,14 +30,33 @@ async function duplicateResponse(res, existing, product, qty) {
   });
 }
 
+const NOTE_MAX = 500;
+const APARTMENT_MAX = 32;
+
+// note / special allowance fields of a stock out. A special allowance needs
+// a reason (the note) so reports can explain the extra use.
+function readAllowance(body) {
+  const note = typeof body.note === "string" ? body.note.trim() : "";
+  if (note.length > NOTE_MAX) throw new MovementError(400, `Note must be at most ${NOTE_MAX} characters.`);
+  const specialAllowance = body.specialAllowance === true || body.specialAllowance === "true";
+  const apartment = typeof body.allowanceApartment === "string" ? body.allowanceApartment.trim() : "";
+  if (apartment.length > APARTMENT_MAX) throw new MovementError(400, `Apartment must be at most ${APARTMENT_MAX} characters.`);
+  if (specialAllowance && note.length < 3) {
+    throw new MovementError(400, "A special allowance needs a reason in the note (e.g. \"per manager request\").");
+  }
+  return { note, specialAllowance, allowanceApartment: specialAllowance ? apartment : "" };
+}
+
 // Stock Out
-// body: { productId, quantity, unit?, note?, clientRequestId? }
+// body: { productId, quantity, unit?, note?, specialAllowance?,
+//         allowanceApartment?, clientRequestId? }
 // clientRequestId (optional) makes the request idempotent: sending the same
 // id twice records the stock out once.
 exports.createStockOut = async (req, res) => {
   try {
-    const { productId, quantity, unit, note } = req.body;
+    const { productId, quantity, unit } = req.body;
     const clientRequestId = readRequestId(req.body.clientRequestId);
+    const { note, specialAllowance, allowanceApartment } = readAllowance(req.body || {});
 
     const { product, qty, unit: productUnit } = await resolveMovementInput({
       productId,
@@ -68,7 +87,9 @@ exports.createStockOut = async (req, res) => {
         quantity: qty,
         date,
         unit: productUnit,
-        note: note || "",
+        note,
+        specialAllowance,
+        allowanceApartment,
         ...(clientRequestId ? { clientRequestId } : {}),
       });
     } catch (err) {
@@ -103,6 +124,9 @@ exports.createStockOut = async (req, res) => {
         quantity: qty,
         unit: stockOut.unit,
         remainingQuantity,
+        note: stockOut.note,
+        specialAllowance: stockOut.specialAllowance,
+        allowanceApartment: stockOut.allowanceApartment,
       },
     });
   } catch (err) {

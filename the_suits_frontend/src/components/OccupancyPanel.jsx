@@ -2,7 +2,7 @@
 // from the admin dashboard or entered manually) combined with corrected stock
 // out per product. Collapsed by default so it adds no requests on page load.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, basisInfo, downloadFile, getErrorMessage, rangeSlug } from "../api.js";
+import { api, basisInfo, cadenceInfo, downloadFile, getErrorMessage, rangeSlug } from "../api.js";
 import { useToast } from "../toast.js";
 import { dayBadge } from "../dayStatus.js";
 import DayDetailsModal, { DashboardLink } from "./DayDetailsModal.jsx";
@@ -25,6 +25,35 @@ const METRICS = [
 ];
 
 const gb = (key) => key.split("-").reverse().join("/");
+const when = (iso) =>
+  iso ? new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "never";
+
+const ALERT_TYPE = {
+  threshold: "Above max",
+  spike: "Spike",
+  rooms_dropped: "Rooms dropped, use stayed high",
+  zero_service: "No service",
+  non_service_day: "Non-service day",
+};
+
+// Last sync attempt / success from GET /api/occupancy/dashboard-status.
+function SyncStatusLine({ status }) {
+  if (!status) return null;
+  const { config, status: st } = status;
+  if (!config?.configured) {
+    return <p className="sync-status muted">Dashboard sync: not configured on the API ({config?.message})</p>;
+  }
+  return (
+    <p className="sync-status">
+      <span className="muted">Dashboard {config.host}</span>
+      {" · "}last successful sync <strong>{when(st.lastSuccessAt)}</strong>
+      {st.lastSuccess?.mode === "staff_board_today" && <span className="basis-tag fixed"> today only (Staff Board)</span>}
+      {st.lastError && (!st.lastSuccessAt || new Date(st.lastError.at) > new Date(st.lastSuccessAt)) && (
+        <span className="sync-status-error"> · last attempt failed {when(st.lastError.at)}</span>
+      )}
+    </p>
+  );
+}
 
 const TREND_TITLE = {
   down: "Less used than in the previous period",
@@ -86,6 +115,9 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
   const [syncing, setSyncing] = useState(false);
   const [forceSync, setForceSync] = useState(false);
   const [syncResult, setSyncResult] = useState(null); // { ok, message, details? }
+  // Failed sync: shown until dismissed or a retry succeeds (not only a toast).
+  const [syncError, setSyncError] = useState(null); // { message, code, retryable, fallback }
+  const [syncStatus, setSyncStatus] = useState(null);
   // Only the date is kept: the modal always gets the current report's row,
   // so a refreshed report (new rules / data) updates an open modal too.
   const [detailsDate, setDetailsDate] = useState(null);
@@ -128,10 +160,20 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
     return () => clearTimeout(timer);
   }, [refreshKey, load]);
 
+  const loadSyncStatus = useCallback(async () => {
+    try {
+      const res = await api.get("/api/occupancy/dashboard-status");
+      setSyncStatus(res.data);
+    } catch {
+      setSyncStatus(null); // status is optional information
+    }
+  }, []);
+
   const toggle = () => {
     const next = !open;
     setOpen(next);
     if (next && !report) load(fromDate, toDate);
+    if (next && !syncStatus) loadSyncStatus();
   };
 
   // Embedded: first load when the tab is opened (no request until then).
@@ -139,9 +181,12 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
   useEffect(() => {
     if (!embedded || !active || autoLoadedRef.current) return undefined;
     autoLoadedRef.current = true;
-    const timer = setTimeout(() => load(fromDate, toDate), 0);
+    const timer = setTimeout(() => {
+      load(fromDate, toDate);
+      loadSyncStatus();
+    }, 0);
     return () => clearTimeout(timer);
-  }, [embedded, active, load, fromDate, toDate]);
+  }, [embedded, active, load, loadSyncStatus, fromDate, toDate]);
 
   const exportAs = async (format) => {
     if (rangeInvalid) return setError("The From date must be on or before the To date.");
@@ -177,14 +222,16 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
       const res = await api.post(
         "/api/occupancy/pull-dashboard",
         { from: fromDate || undefined, to: toDate || undefined, force: forceSync },
-        { timeout: 60000 },
+        // The API retries a sleeping dashboard: allow for it.
+        { timeout: 120000 },
       );
+      setSyncError(null);
       const invalid = (res.data.results || []).filter((r) => r.status === "invalid");
       const skippedOverride = res.data.summary?.skipped_manual_override || 0;
-      notify(res.data.message, invalid.length ? "warning" : "success");
+      notify(res.data.warning ? "Synced today's active rooms only (see the note below)." : res.data.message, invalid.length || res.data.warning ? "warning" : "success");
       // Keep a small panel only when there are details to read.
       setSyncResult(
-        invalid.length || (skippedOverride && !forceSync)
+        invalid.length || (skippedOverride && !forceSync) || res.data.warning
           ? {
               ok: invalid.length === 0,
               message: res.data.message,
@@ -195,9 +242,20 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
       );
       await load(fromDate, toDate);
     } catch (err) {
-      notify(getErrorMessage(err, "Sync from the dashboard failed"), "error");
+      const data = err?.response?.data || {};
+      const message = getErrorMessage(err, "Sync from the dashboard failed");
+      // Never silent: the panel stays with a Retry button, and the report
+      // keeps showing the stored days (missing days show "–", never 0).
+      setSyncError({
+        message,
+        code: data.code || null,
+        retryable: data.retryable !== false,
+        fallback: data.fallback || null,
+      });
+      notify("Sync from the dashboard failed. Stored data is unchanged.", "error");
     } finally {
       setSyncing(false);
+      loadSyncStatus();
     }
   };
 
@@ -286,6 +344,31 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
             <input type="checkbox" checked={forceSync} onChange={(e) => setForceSync(e.target.checked)} />
             Also overwrite manually edited days when syncing
           </label>
+
+          <SyncStatusLine status={syncStatus} />
+
+          {syncError && (
+            <div className="sync-result error" role="alert">
+              <strong>Sync from Dashboard failed.</strong> <span>{syncError.message}</span>
+              <p className="field-hint">
+                Nothing was changed.{" "}
+                {syncError.fallback
+                  ? `The report keeps using the stored data: ${syncError.fallback.storedDays ?? "?"} of ${syncError.fallback.totalDays} days in this period have a record${syncError.fallback.lastSuccessAt ? ` (last successful sync ${when(syncError.fallback.lastSuccessAt)})` : ""}.`
+                  : "The report keeps using the stored data."}{" "}
+                Days without data show “–”, never 0 active rooms.
+              </p>
+              <div className="card-actions">
+                {syncError.retryable && (
+                  <button className="btn btn-primary btn-sm" onClick={syncFromDashboard} disabled={syncing}>
+                    {syncing ? "Retrying..." : "Retry"}
+                  </button>
+                )}
+                <button className="link-btn" onClick={() => setSyncError(null)}>
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
 
           {syncResult && (
             <div className={`sync-result ${syncResult.ok ? "ok" : "error"}`} role="status">
@@ -379,6 +462,18 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
                     · ⚠ {s.anomalyDays} day{s.anomalyDays === 1 ? "" : "s"} with unusual consumption
                   </span>
                 )}
+                {s.windowAlerts > 0 && (
+                  <span className="anomaly-summary">
+                    {" "}
+                    · ⚠ {s.windowAlerts} weekly / monthly alert{s.windowAlerts === 1 ? "" : "s"}
+                  </span>
+                )}
+                {s.specialAllowances > 0 && (
+                  <span className="muted">
+                    {" "}
+                    · {s.specialAllowances} special allowance{s.specialAllowances === 1 ? "" : "s"}
+                  </span>
+                )}
               </p>
 
               {report.comparison && (
@@ -428,6 +523,7 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
                         <th>Total out</th>
                         <th>Previous</th>
                         <th>Change</th>
+                        <th>Use vs active rooms</th>
                         {METRICS.map((m) => (
                           <th key={m.key}>{m.label}</th>
                         ))}
@@ -448,8 +544,26 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
                                     : `Alerts ${p.alertRule.basisLabel}${p.alertRule.normalMaxThreshold !== null ? `, normal max ${p.alertRule.normalMaxThreshold} ${p.unit}` : p.alertRule.average !== null ? `, period average ${p.alertRule.average} ${p.unit}` : ""}${p.alertRule.inferred ? " (basis set automatically from the name)" : ""}`
                                 }
                               >
-                                {basisInfo(p.alertRule.basis).label}
+                                {p.alertRule.basis === "fixed" && p.alertRule.cadence && p.alertRule.cadence !== "daily"
+                                  ? `Fixed ${p.alertRule.cadence}`
+                                  : basisInfo(p.alertRule.basis).label}
                                 {p.alertRule.normalMaxThreshold !== null ? ` ≤ ${p.alertRule.normalMaxThreshold}` : ""}
+                              </span>
+                            )}
+                            {p.alertRule && p.alertRule.basis !== "none" && p.alertRule.cadence && p.alertRule.cadence !== "daily" && (
+                              <span className="cadence-tag" title={cadenceInfo(p.alertRule.cadence).help}>
+                                {cadenceInfo(p.alertRule.cadence).label}
+                              </span>
+                            )}
+                            {p.allowances?.count > 0 && (
+                              <span className="allowance-note" title={p.allowances.text}>
+                                Includes {p.allowances.quantity} {p.unit} approved allowance
+                                {p.allowances.count === 1 ? "" : `s (${p.allowances.count})`}:{" "}
+                                {p.allowances.items
+                                  .slice(0, 2)
+                                  .map((a) => `${a.apartment ? `Apt ${a.apartment}: ` : ""}${a.quantity} ${p.unit}${a.note ? ` – ${a.note}` : ""}`)
+                                  .join("; ")}
+                                {p.allowances.count > 2 ? "; …" : ""}
                               </span>
                             )}
                             {p.unitConflicts > 0 && (
@@ -461,6 +575,9 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
                           <td data-label="Previous">{p.previousOut ?? "–"}</td>
                           <td data-label="Change">
                             <ChangeBadge change={p.change} />
+                          </td>
+                          <td data-label="Use vs active rooms" className="usage-cell">
+                            {p.activeUsage?.text || "–"}
                           </td>
                           {METRICS.map((m) => (
                             <td key={m.key} data-label={m.label}>
@@ -474,9 +591,28 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
                 )}
               </div>
               <p className="field-hint">
-                Averages use only the days that have that data, e.g. per occupied apartment = stock out on days with
-                occupancy ÷ occupied apartments on those days.
+                “Use vs active rooms” divides by the real active service rooms of each day from the dashboard / Staff
+                Board (housekeeping, laundry or water rooms), never by the number of apartments. Averages use only the
+                days that have that data.
               </p>
+
+              {report.windowAlerts?.length > 0 && (
+                <>
+                  <h3 className="occupancy-subtitle">Weekly / monthly alerts</h3>
+                  <ul className="window-alerts">
+                    {report.windowAlerts.flatMap((w) =>
+                      w.reasons.map((r, i) => (
+                        <li key={`${w.productId}-${w.window.from}-${i}`} className={r.explainedByAllowance ? "explained" : undefined}>
+                          <span className="cadence-tag">{cadenceInfo(w.cadence).label}</span>
+                          <strong>{w.window.label}</strong> · {ALERT_TYPE[r.type] || r.type}
+                          {r.explainedByAllowance && <span className="allowance-tag">explained by approved allowance</span>}
+                          <div>{r.message}</div>
+                        </li>
+                      )),
+                    )}
+                  </ul>
+                </>
+              )}
 
               <h3 className="occupancy-subtitle">Daily occupancy and service</h3>
               <div className="table-wrapper">
@@ -536,7 +672,7 @@ export default function OccupancyPanel({ refreshKey, embedded = false, active = 
                               title={d.anomaly.reasons.map((r) => r.message).join("\n")}
                               onClick={() => setDetailsDay(d)}
                             >
-                              ⚠ Unusual use
+                              {d.anomaly.reasons.every((r) => r.explainedByAllowance) ? "ℹ Allowance" : "⚠ Unusual use"}
                             </button>
                           )}
                         </td>

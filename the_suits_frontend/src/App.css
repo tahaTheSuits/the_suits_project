@@ -3358,3 +3358,118 @@ input[type="radio"] {
 .btn-danger:hover:not(:disabled) {
   background: #b91c1c;
 }
+
+
+/* ===== Sync status, allowances, cadence, window alerts ===== */
+.sync-status {
+  margin: 0.35rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+}
+
+.sync-status-error {
+  color: #fca5a5;
+  font-weight: 600;
+}
+
+.sync-result.error strong {
+  color: #fca5a5;
+}
+
+.stockout-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+
+.stockout-extra > .input:first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.stockout-extra .allowance-apartment {
+  flex: 0 1 150px;
+  min-width: 0;
+}
+
+.allowance-tag,
+.cadence-tag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.allowance-tag {
+  background: rgba(168, 85, 247, 0.16);
+  color: #d8b4fe;
+  border: 1px solid rgba(168, 85, 247, 0.35);
+}
+
+.cadence-tag {
+  background: rgba(14, 165, 233, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(14, 165, 233, 0.35);
+}
+
+.allowance-note,
+.balance-notes {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: #d8b4fe;
+}
+
+.balance-notes {
+  color: #94a3b8;
+  max-width: 46ch;
+}
+
+.usage-cell {
+  min-width: 220px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+}
+
+.usage-text {
+  display: block;
+  margin-top: 0.15rem;
+  color: #cbd5e1;
+}
+
+.window-alerts {
+  margin: 0.3rem 0 0.8rem;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.window-alerts li {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.1);
+  font-size: 0.84rem;
+  color: #f8fafc;
+}
+
+.window-alerts li .cadence-tag {
+  margin: 0 0.4rem 0 0;
+}
+
+.window-alerts li.explained {
+  border-color: rgba(168, 85, 247, 0.35);
+  background: rgba(168, 85, 247, 0.08);
+}
+
+.window-alerts li div {
+  margin-top: 0.2rem;
+  color: #cbd5e1;
+}

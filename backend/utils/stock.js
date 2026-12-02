@@ -173,6 +173,7 @@ function toStockRow(product, totals) {
         consumptionBasis: rule.basis,
         consumptionBasisInferred: rule.inferred,
         normalMaxThreshold: rule.normalMaxThreshold,
+        consumptionCadence: rule.cadence,
       };
     })(),
     barcode: product.barcode || null,

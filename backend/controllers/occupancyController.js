@@ -167,6 +167,8 @@ exports.getOccupancyDayDetails = async (req, res) => {
       unit: row.unit,
       date: row.date,
       note: row.note || "",
+      specialAllowance: Boolean(row.specialAllowance),
+      allowanceApartment: row.allowanceApartment || "",
       corrected: Boolean(row.corrected),
       originalQuantity: row.originalQuantity,
       originalUnit: row.originalUnit,

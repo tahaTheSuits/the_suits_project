@@ -22,21 +22,21 @@ export const CONSUMPTION_BASES = [
     rate: "per housekeeping room",
     limitLabel: "Max per housekeeping room",
     limitHelp:
-      "Rate = daily quantity ÷ that day's housekeeping rooms (serviced rooms if not recorded). Alert when the rate is above this max, e.g. 0.9.",
+      "Rate = quantity ÷ that day's active housekeeping rooms from the dashboard (serviced rooms if not recorded). Alert when the rate is above this max, e.g. 0.9.",
   },
   {
     value: "laundry",
     label: "Laundry",
     rate: "per laundry room",
     limitLabel: "Max per laundry room",
-    limitHelp: "Rate = daily quantity ÷ that day's laundry services. Alert when the rate is above this max.",
+    limitHelp: "Rate = quantity ÷ that day's active laundry rooms. Alert when the rate is above this max.",
   },
   {
     value: "water",
     label: "Water",
     rate: "per water apartment",
     limitLabel: "Max per water apartment",
-    limitHelp: "Rate = daily quantity ÷ that day's water apartments. Alert when the rate is above this max.",
+    limitHelp: "Rate = quantity ÷ that day's active water-service rooms, e.g. 10 bottles for 5 water rooms = 2.0. Alert when the rate is above this max.",
   },
   {
     value: "fixed",
@@ -49,6 +49,21 @@ export const CONSUMPTION_BASES = [
 ];
 export const NO_LIMIT_HELP =
   "Leave empty to compare with 1.5× the product's period average instead (only days with more than 2 units).";
+// How often a product's use is judged (mirrors backend consumptionRule.js).
+export const CONSUMPTION_CADENCES = [
+  { value: "daily", label: "Daily", help: "Each day on its own." },
+  {
+    value: "weekly",
+    label: "Weekly",
+    help: "7-day windows, for items used in batches (e.g. gloves, 1–2 boxes a week). Fixed: the max is per week; per-room bases: per active room-day.",
+  },
+  {
+    value: "monthly",
+    label: "Monthly",
+    help: "Calendar months, for monthly / 3-month management reports. Fixed: the max is per month.",
+  },
+];
+export const cadenceInfo = (value) => CONSUMPTION_CADENCES.find((c) => c.value === value) || CONSUMPTION_CADENCES[0];
 export const basisInfo = (value) => CONSUMPTION_BASES.find((b) => b.value === value) || CONSUMPTION_BASES[0];
 export const inferConsumptionBasis = (name = "") =>
   /water|bottle/i.test(name) ? "water" : /tide|clora|detergent|bleach|laundry/i.test(name) ? "laundry" : "housekeeping";
@@ -141,8 +156,16 @@ export const downloadFile = async (path, fallbackFilename, params) => {
 };
 
 // Prefer the server's message (e.g. "Unit mismatch ...") over a generic one.
+// An HTML error page (e.g. a gateway's 502 page) is never shown as text.
 export const getErrorMessage = (err, fallback) => {
   if (err?.code === "ECONNABORTED") return `${fallback} (request timed out)`;
   const serverMessage = err?.response?.data?.message;
-  return typeof serverMessage === "string" && serverMessage ? serverMessage : fallback;
+  if (typeof serverMessage === "string" && serverMessage) return serverMessage;
+  const status = err?.response?.status;
+  if (status) {
+    const hint = status === 502 || status === 503 || status === 504 ? ": the server is unavailable or restarting, try again in a minute" : "";
+    return `${fallback} (HTTP ${status}${hint})`;
+  }
+  if (err?.request && !err?.response) return `${fallback} (the server could not be reached)`;
+  return fallback;
 };

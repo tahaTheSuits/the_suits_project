@@ -6,12 +6,20 @@
 //     water         per water-service apartment
 //     fixed         daily total (no service count)
 //     none          never evaluated
+//   consumptionCadence how often use is judged (default daily)
+//     daily    each business day on its own
+//     weekly   7-day windows from the start of the report period (items
+//              used in batches, e.g. gloves: 1–2 boxes a week)
+//     monthly  calendar months (monthly / 3-month management reports)
 //   normalMaxThreshold optional positive cap
-//     fixed                         max total units in one day; a day is
-//                                   flagged when its quantity > cap
-//     housekeeping/laundry/water    max units per room/service; the day's
-//                                   rate = quantity ÷ that day's service
-//                                   count, flagged when rate > cap
+//     fixed                         max total units in one day (weekly: in
+//                                   one 7-day window; monthly: in one month);
+//                                   flagged when the quantity > cap
+//     housekeeping/laundry/water    max units per active service room; the
+//                                   rate = quantity ÷ active service rooms
+//                                   (weekly/monthly: ÷ the sum of the daily
+//                                   active rooms in the window, i.e. per
+//                                   room-day), flagged when rate > cap
 //
 // Products saved before these fields existed have no basis: it is inferred
 // from the name (water / bottle -> water; tide, clora, detergent, bleach,
@@ -20,6 +28,14 @@
 
 const CONSUMPTION_BASES = ["housekeeping", "laundry", "water", "fixed", "none"];
 const DEFAULT_BASIS = "housekeeping";
+const CONSUMPTION_CADENCES = ["daily", "weekly", "monthly"];
+const DEFAULT_CADENCE = "daily";
+
+const CADENCE_LABELS = {
+  daily: { label: "Daily", window: "day", fixedRate: "per day" },
+  weekly: { label: "Weekly", window: "week", fixedRate: "per week" },
+  monthly: { label: "Monthly", window: "month", fixedRate: "per month" },
+};
 const MAX_THRESHOLD = 1000000;
 
 const BASIS_LABELS = {
@@ -48,6 +64,7 @@ function consumptionRuleOf(product) {
   return {
     basis: isSet ? stored : inferConsumptionBasis(product?.name),
     inferred: !isSet,
+    cadence: CONSUMPTION_CADENCES.includes(product?.consumptionCadence) ? product.consumptionCadence : DEFAULT_CADENCE,
     normalMaxThreshold:
       product?.normalMaxThreshold !== null && product?.normalMaxThreshold !== undefined && Number.isFinite(threshold) && threshold > 0
         ? threshold
@@ -64,9 +81,9 @@ class RuleError extends Error {
 
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
-// Reads { consumptionBasis?, normalMaxThreshold? } from a request body.
-// Omitted -> not returned (unchanged). Basis ""/null -> back to inferred.
-// Threshold ""/null -> cleared.
+// Reads { consumptionBasis?, normalMaxThreshold?, consumptionCadence? }
+// from a request body. Omitted -> not returned (unchanged). Basis ""/null ->
+// back to inferred. Threshold ""/null -> cleared. Cadence ""/null -> daily.
 function readConsumptionRule(body = {}) {
   const out = {};
   if (has(body, "consumptionBasis")) {
@@ -89,10 +106,22 @@ function readConsumptionRule(body = {}) {
       out.normalMaxThreshold = Math.round(n * 10000) / 10000;
     }
   }
+  if (has(body, "consumptionCadence")) {
+    const raw = body.consumptionCadence;
+    if (raw === null || raw === "") out.consumptionCadence = null;
+    else if (typeof raw === "string" && CONSUMPTION_CADENCES.includes(raw.trim().toLowerCase())) {
+      out.consumptionCadence = raw.trim().toLowerCase();
+    } else {
+      throw new RuleError(`consumptionCadence must be one of: ${CONSUMPTION_CADENCES.join(", ")}.`);
+    }
+  }
   return out;
 }
 
 module.exports = {
+  CONSUMPTION_CADENCES,
+  CADENCE_LABELS,
+  DEFAULT_CADENCE,
   CONSUMPTION_BASES,
   BASIS_LABELS,
   DEFAULT_BASIS,

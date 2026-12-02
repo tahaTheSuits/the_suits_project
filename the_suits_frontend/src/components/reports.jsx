@@ -121,6 +121,8 @@ export default function Reports({ sections, stock, products = [], refreshKey, on
       date: item.date,
       note: item.note,
       source: item.source,
+      specialAllowance: item.specialAllowance,
+      allowanceApartment: item.allowanceApartment,
     });
   };
   const [fromDate, setFromDate] = useState("");

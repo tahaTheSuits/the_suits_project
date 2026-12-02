@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const { unitField } = require("../utils/units");
 const { normalizeBarcode } = require("../utils/barcode");
-const { CONSUMPTION_BASES } = require("../utils/consumptionRule");
+const { CONSUMPTION_BASES, CONSUMPTION_CADENCES } = require("../utils/consumptionRule");
 
 const productSchema = new mongoose.Schema(
   {
@@ -55,6 +55,13 @@ const productSchema = new mongoose.Schema(
       type: Number,
       min: 0,
       default: null
+    },
+    // How often consumption is judged: daily, weekly (7-day windows) or
+    // monthly (calendar months). Absent on older products = daily.
+    consumptionCadence: {
+      type: String,
+      enum: CONSUMPTION_CADENCES,
+      default: undefined
     }
   },
   { timestamps: true }

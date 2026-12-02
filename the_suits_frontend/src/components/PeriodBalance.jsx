@@ -98,6 +98,12 @@ export default function PeriodBalance({ fromDate, toDate, rangeInvalid, periodLa
             {data.label} · {data.summary.products} products ·{" "}
             <span className="status-pill ok">{data.summary.balanced} balanced</span>{" "}
             {data.summary.mismatched > 0 && <span className="status-pill low">{data.summary.mismatched} mismatched</span>}
+            {data.summary.specialAllowances > 0 && (
+              <span className="muted">
+                {" "}
+                · {data.summary.specialAllowances} special allowance{data.summary.specialAllowances === 1 ? "" : "s"} (see notes)
+              </span>
+            )}
             {!data.comparesStoredStock && <span className="muted"> · period ends before today: checked against the ledger only</span>}
           </p>
           <div className="table-wrapper">
@@ -123,6 +129,11 @@ export default function PeriodBalance({ fromDate, toDate, rangeInvalid, periodLa
                       <td data-label="Product">
                         {r.product}
                         {!r.isActive && <span className="archived-tag">archived</span>}
+                        {r.notesText && (
+                          <span className="balance-notes" title={r.notesText}>
+                            {r.notesText}
+                          </span>
+                        )}
                       </td>
                       <td data-label="Unit">{r.unit}</td>
                       <td data-label="Opening" className={r.opening < 0 ? "negative-qty" : undefined}>

@@ -29,6 +29,9 @@ export default function StockOutCard({ activeItems, onRecorded, notify }) {
   const [saving, setSaving] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraAvailable] = useState(cameraScanSupported);
+  const [note, setNote] = useState("");
+  const [allowance, setAllowance] = useState(false);
+  const [apartment, setApartment] = useState("");
 
   const scanInputRef = useRef(null);
   const qtyInputRef = useRef(null);
@@ -48,7 +51,7 @@ export default function StockOutCard({ activeItems, onRecorded, notify }) {
   // Changing what will be submitted starts a new intended stock out.
   useEffect(() => {
     pendingRequestIdRef.current = null;
-  }, [productId, qty]);
+  }, [productId, qty, note, allowance, apartment]);
 
   const runLookup = useCallback(async (rawCode) => {
     const code = rawCode.trim();
@@ -103,12 +106,22 @@ export default function StockOutCard({ activeItems, onRecorded, notify }) {
     const quantity = Number(qty);
     if (!item || !qty) return notify("Select a product and a quantity.", "warning");
     if (!Number.isFinite(quantity) || quantity <= 0) return notify("Quantity must be a positive number.", "warning");
+    if (allowance && note.trim().length < 3) {
+      return notify("A special allowance needs a reason in the note (e.g. per manager request).", "warning");
+    }
 
     savingRef.current = true;
     setSaving(true);
     const requestId = pendingRequestIdRef.current || newRequestId();
     pendingRequestIdRef.current = requestId;
-    const body = { productId: item._id, quantity, unit: item.unit, clientRequestId: requestId };
+    const body = {
+      productId: item._id,
+      quantity,
+      unit: item.unit,
+      clientRequestId: requestId,
+      ...(note.trim() ? { note: note.trim() } : {}),
+      ...(allowance ? { specialAllowance: true, allowanceApartment: apartment.trim() } : {}),
+    };
 
     try {
       let res;
@@ -129,13 +142,16 @@ export default function StockOutCard({ activeItems, onRecorded, notify }) {
       notify(
         res.data.duplicate
           ? `Already recorded: ${data.quantity} ${data.unit} of ${item.product} (duplicate ignored).`
-          : `Stock out: ${data.quantity} ${data.unit} of ${item.product}. Remaining ${data.remainingQuantity} ${data.unit}.`,
+          : `Stock out: ${data.quantity} ${data.unit} of ${item.product}${data.specialAllowance ? ` (special allowance${data.allowanceApartment ? `, Apt ${data.allowanceApartment}` : ""})` : ""}. Remaining ${data.remainingQuantity} ${data.unit}.`,
         res.data.duplicate ? "warning" : "success",
       );
       const fromScan = cameUsingScanRef.current;
       setProductId("");
       setScannedProduct(null);
       setQty("");
+      setNote("");
+      setAllowance(false);
+      setApartment("");
       setLookup({ status: "idle", message: "" });
       await onRecorded();
       if (fromScan) requestAnimationFrame(() => scanInputRef.current?.focus());
@@ -224,6 +240,36 @@ export default function StockOutCard({ activeItems, onRecorded, notify }) {
         <p className="field-hint">
           Available: {item.quantity} {item.unit}
           {item.barcode ? ` · barcode ${item.barcode}` : ""}
+        </p>
+      )}
+      <div className="stockout-extra">
+        <input
+          className="input"
+          placeholder={allowance ? "Reason (required), e.g. per manager request" : "Note (optional)"}
+          value={note}
+          maxLength={500}
+          onChange={(e) => setNote(e.target.value)}
+          aria-label="Note"
+        />
+        <label className="inline-check" title="An approved exception: shown with the consumption alerts and in reports">
+          <input type="checkbox" checked={allowance} onChange={(e) => setAllowance(e.target.checked)} />
+          Special room allowance
+        </label>
+        {allowance && (
+          <input
+            className="input allowance-apartment"
+            placeholder="Apartment, e.g. 12"
+            value={apartment}
+            maxLength={32}
+            onChange={(e) => setApartment(e.target.value)}
+            aria-label="Allowance apartment"
+          />
+        )}
+      </div>
+      {allowance && (
+        <p className="field-hint">
+          Recorded as an approved exception (e.g. “Apt 12: 6 water bottles per manager request”). Consumption alerts
+          and reports show it, so a higher per-room average has its reason.
         </p>
       )}
       {todayLocked && <p className="lock-warning">🔒 {lockMessage(lock.lockedThroughDate)}</p>}

@@ -2,7 +2,16 @@
 // in-place editing of entries (audited, reason required), minStock editing,
 // and the product's audit trail.
 import { useCallback, useEffect, useState } from "react";
-import { api, basisInfo, CONSUMPTION_BASES, getErrorMessage, inferConsumptionBasis, NO_LIMIT_HELP } from "../api.js";
+import {
+  api,
+  basisInfo,
+  cadenceInfo,
+  CONSUMPTION_BASES,
+  CONSUMPTION_CADENCES,
+  getErrorMessage,
+  inferConsumptionBasis,
+  NO_LIMIT_HELP,
+} from "../api.js";
 import MovementEditModal from "./MovementEditModal.jsx";
 import { useToast } from "../toast.js";
 import { isLockedDate, usePeriodLock } from "../periodLock.js";
@@ -23,7 +32,7 @@ const describeAdjustment = (a) => {
   if (a.kind === "consumption_rule_change") {
     const text = (r) =>
       r
-        ? `${basisInfo(r.basis).label}${r.inferred ? " (auto)" : ""}${r.normalMaxThreshold !== null && r.normalMaxThreshold !== undefined ? `, max ${r.normalMaxThreshold}` : ""}`
+        ? `${basisInfo(r.basis).label}${r.inferred ? " (auto)" : ""}${r.cadence && r.cadence !== "daily" ? `, ${cadenceInfo(r.cadence).label.toLowerCase()}` : ""}${r.normalMaxThreshold !== null && r.normalMaxThreshold !== undefined ? `, max ${r.normalMaxThreshold}` : ""}`
         : "—";
     return `Consumption alerts: ${text(a.previousRule)} → ${text(a.newRule)}`;
   }
@@ -41,6 +50,8 @@ const describeAdjustment = (a) => {
     if (c.product) parts.push(`product ${c.product.fromName} → ${c.product.toName}`);
     if (c.note) parts.push(`note “${c.note.from || "—"}” → “${c.note.to || "—"}”`);
     if (c.source) parts.push(`source ${c.source.from || "—"} → ${c.source.to || "—"}`);
+    if (c.specialAllowance) parts.push(c.specialAllowance.to ? "marked as special allowance" : "special allowance removed");
+    if (c.allowanceApartment) parts.push(`allowance apartment ${c.allowanceApartment.from || "—"} → ${c.allowanceApartment.to || "—"}`);
     return `${label} edited: ${parts.join(", ")}`;
   }
   const unitFix =
@@ -71,6 +82,7 @@ export default function ProductHistory({ productId, products = [], onClose, onCh
 
   const [ruleBasis, setRuleBasis] = useState(""); // "" = auto from name
   const [ruleThreshold, setRuleThreshold] = useState("");
+  const [ruleCadence, setRuleCadence] = useState("daily");
   const [ruleReason, setRuleReason] = useState("");
 
   const load = useCallback(async () => {
@@ -86,6 +98,7 @@ export default function ProductHistory({ productId, products = [], onClose, onCh
       setBarcodeInput(p.barcode || "");
       setRuleBasis(p.consumptionBasisInferred ? "" : p.consumptionBasis || "");
       setRuleThreshold(p.normalMaxThreshold === null || p.normalMaxThreshold === undefined ? "" : String(p.normalMaxThreshold));
+      setRuleCadence(p.consumptionCadence || "daily");
       setError("");
     } else {
       setError(getErrorMessage(historyRes.reason, "Failed to load movements"));
@@ -155,6 +168,7 @@ export default function ProductHistory({ productId, products = [], onClose, onCh
         api.patch(`/api/products/${productId}/consumption-rule`, {
           consumptionBasis: ruleBasis || null,
           normalMaxThreshold: ruleThreshold === "" ? null : Number(ruleThreshold),
+          consumptionCadence: ruleCadence,
           reason: ruleReason.trim() || undefined,
         }),
       "Consumption alert rule saved.",
@@ -275,8 +289,21 @@ export default function ProductHistory({ productId, products = [], onClose, onCh
                   ))}
                 </select>
                 {(ruleBasis || inferConsumptionBasis(product.product)) !== "none" && (
+                  <select value={ruleCadence} onChange={(e) => setRuleCadence(e.target.value)} aria-label="Cadence" title={cadenceInfo(ruleCadence).help}>
+                    {CONSUMPTION_CADENCES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {(ruleBasis || inferConsumptionBasis(product.product)) !== "none" && (
                   <label className="limit-field inline">
-                    <span>{basisInfo(ruleBasis || inferConsumptionBasis(product.product)).limitLabel}</span>
+                    <span>
+                      {(ruleBasis || inferConsumptionBasis(product.product)) === "fixed" && ruleCadence !== "daily"
+                        ? `Max per ${ruleCadence === "weekly" ? "week" : "month"} (total units)`
+                        : basisInfo(ruleBasis || inferConsumptionBasis(product.product)).limitLabel}
+                    </span>
                     <input
                       className="input"
                       type="number"
@@ -300,20 +327,31 @@ export default function ProductHistory({ productId, products = [], onClose, onCh
               </div>
               {(ruleBasis || inferConsumptionBasis(product.product)) !== "none" && (
                 <p className="field-hint limit-help">
-                  {basisInfo(ruleBasis || inferConsumptionBasis(product.product)).limitHelp} {NO_LIMIT_HELP}
+                  {basisInfo(ruleBasis || inferConsumptionBasis(product.product)).limitHelp}{" "}
+                  {ruleCadence !== "daily" && `${cadenceInfo(ruleCadence).help} `}
+                  {NO_LIMIT_HELP}
                 </p>
               )}
               <p className="field-hint">
                 Currently: {basisInfo(product.consumptionBasis).label}
                 {product.consumptionBasisInferred ? " (auto from the name)" : ""}
-                {product.consumptionBasis === "none"
-                  ? " — never flagged."
-                  : product.normalMaxThreshold
-                    ? product.consumptionBasis === "fixed"
-                      ? ` — flagged when more than ${product.normalMaxThreshold} ${product.unit} are taken out in one day.`
-                      : ` — flagged when the daily rate is above ${product.normalMaxThreshold} ${product.unit} ${basisInfo(product.consumptionBasis).rate}.`
-                    : ` — flagged above 1.5× its period average ${basisInfo(product.consumptionBasis).rate} (days with more than 2 ${product.unit}).`}{" "}
-                Any use on Sundays, holidays or with 0 of that service is also flagged.
+                {product.consumptionBasis !== "none" && `, ${cadenceInfo(product.consumptionCadence).label.toLowerCase()}`}
+                {(() => {
+                  const cadence = product.consumptionCadence || "daily";
+                  const span = cadence === "weekly" ? "week" : cadence === "monthly" ? "month" : "day";
+                  const rate = basisInfo(product.consumptionBasis).rate;
+                  if (product.consumptionBasis === "none") return " — never flagged.";
+                  if (product.normalMaxThreshold) {
+                    return product.consumptionBasis === "fixed"
+                      ? ` — flagged when more than ${product.normalMaxThreshold} ${product.unit} are taken out in one ${span}.`
+                      : ` — flagged when the ${cadence === "daily" ? "daily" : cadence} rate is above ${product.normalMaxThreshold} ${product.unit} ${rate} (active rooms only).`;
+                  }
+                  return cadence === "daily"
+                    ? ` — flagged above 1.5× its period average ${rate}, or when active rooms drop to 70% of normal while use stays high (days with more than 2 ${product.unit}).`
+                    : ` — each ${span} is compared with the period's usual ${span}.`;
+                })()}{" "}
+                {(product.consumptionCadence || "daily") === "daily" && "Any use on Sundays, holidays or with 0 of that service is also flagged. "}
+                Approved special allowances are shown with the alerts they explain.
               </p>
             </section>
 
@@ -359,6 +397,12 @@ export default function ProductHistory({ productId, products = [], onClose, onCh
                         <td data-label="Counted as">
                           {m.movementType === "adjustment" ? signed(m.quantity) : m.quantity} {m.unit}
                           {m.movementType === "adjustment" && m.note && <span className="muted"> · {m.note}</span>}
+                          {m.specialAllowance && (
+                            <span className="allowance-tag" title={m.note || "Special room allowance"}>
+                              allowance{m.allowanceApartment ? ` · Apt ${m.allowanceApartment}` : ""}
+                            </span>
+                          )}
+                          {m.movementType !== "adjustment" && m.note && <span className="muted"> · {m.note}</span>}
                           {m.corrected && (
                             <span className="corrected-tag" title={m.corrections.at(-1)?.reason}>
                               corrected ×{m.corrections.length}

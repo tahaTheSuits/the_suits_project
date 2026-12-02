@@ -8,6 +8,8 @@ import {
   CONSUMPTION_BASES,
   NO_LIMIT_HELP,
   basisInfo,
+  cadenceInfo,
+  CONSUMPTION_CADENCES,
   getErrorMessage,
   inferConsumptionBasis,
   isCanceled,
@@ -94,6 +96,7 @@ function App() {
   const [newProductUnit, setNewProductUnit] = useState("pcs");
   const [newProductBasis, setNewProductBasis] = useState(""); // "" = auto from name
   const [newProductThreshold, setNewProductThreshold] = useState("");
+  const [newProductCadence, setNewProductCadence] = useState("daily");
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("active");
@@ -205,7 +208,7 @@ function App() {
   const rulesSignature = useMemo(
     () =>
       items
-        .map((i) => `${i._id}:${i.consumptionBasis}:${i.consumptionBasisInferred ? 1 : 0}:${i.normalMaxThreshold ?? ""}`)
+        .map((i) => `${i._id}:${i.consumptionBasis}:${i.consumptionBasisInferred ? 1 : 0}:${i.normalMaxThreshold ?? ""}:${i.consumptionCadence || ""}`)
         .join("|"),
     [items],
   );
@@ -283,6 +286,7 @@ function App() {
           // Empty -> inferred from the name on the server.
           consumptionBasis: newProductBasis || undefined,
           normalMaxThreshold: newProductThreshold === "" ? undefined : Number(newProductThreshold),
+          consumptionCadence: newProductCadence === "daily" ? undefined : newProductCadence,
         }),
       `Product "${newProductName.trim()}" added.`,
       "Failed to add product",
@@ -294,6 +298,7 @@ function App() {
       setNewProductBarcode("");
       setNewProductBasis("");
       setNewProductThreshold("");
+      setNewProductCadence("daily");
     }
   };
 
@@ -555,7 +560,24 @@ function App() {
                   </label>
                   {basis.value !== "none" && (
                     <label className="form-field">
-                      <span>{basis.limitLabel} (optional)</span>
+                      <span>Cadence</span>
+                      <select
+                        value={newProductCadence}
+                        onChange={(e) => setNewProductCadence(e.target.value)}
+                        aria-label="Consumption cadence"
+                        title={cadenceInfo(newProductCadence).help}
+                      >
+                        {CONSUMPTION_CADENCES.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {basis.value !== "none" && (
+                    <label className="form-field">
+                      <span>{basis.value === "fixed" && newProductCadence !== "daily" ? `Max per ${newProductCadence === "weekly" ? "week" : "month"} (total units)` : basis.limitLabel} (optional)</span>
                       <input
                         className="input"
                         type="number"
@@ -570,7 +592,8 @@ function App() {
                 </div>
                 {basis.value !== "none" && (
                   <p className="product-alert-help">
-                    {basis.limitHelp} {NO_LIMIT_HELP}
+                    {basis.limitHelp} {newProductCadence !== "daily" && `${cadenceInfo(newProductCadence).help} `}
+                    {NO_LIMIT_HELP}
                   </p>
                 )}
               </fieldset>
